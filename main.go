@@ -24,6 +24,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"golang.org/x/net/proxy"
 
 	"github.com/NorthIsUp/tsmux/internal/tsmux"
 )
@@ -940,8 +941,26 @@ func cmdConnect() *cobra.Command {
 		Use: "connect <host> <port>", Short: "Pipe stdin/stdout to a tailnet host (ssh ProxyCommand)",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			target := net.JoinHostPort(args[0], args[1])
+			// The app's nodes live in its extension, whose state dirs this
+			// process can't open; reach them through the owning tailnet's SOCKS port.
+			if cfg, err := load(); err == nil && cfg.FromApp() {
+				match, err := cfg.Route(target)
+				if err != nil {
+					return err
+				}
+				d, err := proxy.SOCKS5("tcp", fmt.Sprintf("127.0.0.1:%d", match.Profile.SOCKSPort), nil, proxy.Direct)
+				if err != nil {
+					return err
+				}
+				conn, err := d.Dial("tcp", target)
+				if err != nil {
+					return err
+				}
+				defer conn.Close()
+				return tsmux.PipeStdio(conn)
+			}
 			return withManager(cmd.Context(), func(ctx context.Context, m *tsmux.Manager, _ *tsmux.Config) error {
-				target := net.JoinHostPort(args[0], args[1])
 				conn, err := m.Dial(ctx, "tcp", target)
 				if err != nil {
 					return err
