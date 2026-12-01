@@ -62,7 +62,7 @@ func root() *cobra.Command {
 	c.PersistentFlags().BoolVarP(&outputJSON, "json", "j", false, "emit JSON")
 	c.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "enable debug logging")
 	c.AddCommand(cmdInit(), cmdUp(), cmdDown(), cmdStatus(), cmdTest(), cmdProfile(), cmdPAC(),
-		cmdEnv(), cmdRun(), cmdConnect(), cmdTunnel(), cmdDNS(), cmdSSH(), cmdExpiry(), cmdDoctor(), cmdVersion(), cmdTailscale())
+		cmdEnv(), cmdRun(), cmdConnect(), cmdTunnel(), cmdDNS(), cmdSSH(), cmdSCP(), cmdExpiry(), cmdDoctor(), cmdVersion(), cmdTailscale())
 	return c
 }
 
@@ -1036,6 +1036,14 @@ func cmdDNS() *cobra.Command {
 	return c
 }
 
+func cmdSCP() *cobra.Command {
+	return &cobra.Command{
+		Use: "scp [scp args...] <source...> <target>", Short: "Copy files to or from tailnet hosts through the owning profile",
+		Args: cobra.MinimumNArgs(2), DisableFlagParsing: true,
+		RunE: func(_ *cobra.Command, args []string) error { return runSSHTool("scp", args) },
+	}
+}
+
 func cmdSSH() *cobra.Command {
 	c := &cobra.Command{
 		Use: "ssh <[user@]host> [ssh args...]", Short: "SSH to a tailnet host through the owning profile",
@@ -1045,7 +1053,29 @@ func cmdSSH() *cobra.Command {
 	return c
 }
 
-func runSSH(args []string) error {
+func runSSH(args []string) error { return runSSHTool("ssh", args) }
+
+// remoteHost is the host a command line for ssh or scp talks to: ssh's first
+// argument, or scp's first [user@]host:path operand.
+func remoteHost(tool string, args []string) string {
+	target := ""
+	for _, a := range args {
+		if tool == "ssh" {
+			target = a
+			break
+		}
+		if h, _, ok := strings.Cut(a, ":"); ok && !strings.HasPrefix(a, "-") && !strings.Contains(h, "/") {
+			target = h
+			break
+		}
+	}
+	if _, host, ok := strings.Cut(target, "@"); ok {
+		return host
+	}
+	return target
+}
+
+func runSSHTool(tool string, args []string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -1063,10 +1093,7 @@ func runSSH(args []string) error {
 	var knownHosts string
 	// Pin the host key control advertises for a Tailscale SSH host, as
 	// `tailscale ssh` does; other hosts keep the user's own known_hosts.
-	_, host, found := strings.Cut(args[0], "@")
-	if !found {
-		host = args[0]
-	}
+	host := remoteHost(tool, args)
 	if cfg, err := load(); err == nil {
 		if sts, err := cfg.FetchStatus(); err == nil {
 			if lines := tsmux.KnownHosts(sts, host); lines != nil {
@@ -1089,7 +1116,7 @@ func runSSH(args []string) error {
 		}
 	}
 	sshArgs = append(sshArgs, args...)
-	cmd := exec.Command("ssh", sshArgs...)
+	cmd := exec.Command(tool, sshArgs...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	err = cmd.Run()
 	var ee *exec.ExitError
