@@ -1021,60 +1021,67 @@ func cmdSSH() *cobra.Command {
 	c := &cobra.Command{
 		Use: "ssh <[user@]host> [ssh args...]", Short: "SSH to a tailnet host through the owning profile",
 		Args: cobra.MinimumNArgs(1), DisableFlagsInUseLine: true,
-		RunE: func(_ *cobra.Command, args []string) error {
-			self, err := os.Executable()
-			if err != nil {
-				return err
-			}
-			pc := fmt.Sprintf("%s connect %%h %%p", self)
-			if cfgPath != "" {
-				pc = fmt.Sprintf("%s --config %s connect %%h %%p", self, cfgPath)
-			}
-			sshArgs := []string{"-o", "ProxyCommand=" + pc}
-			var knownHosts string
-			// Pin the host key control advertises for a Tailscale SSH host, as
-			// `tailscale ssh` does; other hosts keep the user's own known_hosts.
-			_, host, found := strings.Cut(args[0], "@")
-			if !found {
-				host = args[0]
-			}
-			if cfg, err := load(); err == nil {
-				if sts, err := cfg.FetchStatus(); err == nil {
-					if lines := tsmux.KnownHosts(sts, host); lines != nil {
-						f, err := os.CreateTemp("", "tsmux-known-hosts-*")
-						if err != nil {
-							return err
-						}
-						knownHosts = f.Name()
-						defer os.Remove(knownHosts)
-						if _, err := f.Write(lines); err != nil {
-							f.Close()
-							return err
-						}
-						f.Close()
-						sshArgs = append(sshArgs,
-							"-o", "UserKnownHostsFile="+knownHosts,
-							"-o", "StrictHostKeyChecking=yes",
-							"-o", "UpdateHostKeys=no")
-					}
-				}
-			}
-			sshArgs = append(sshArgs, args...)
-			cmd := exec.Command("ssh", sshArgs...)
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-			err = cmd.Run()
-			var ee *exec.ExitError
-			if errors.As(err, &ee) {
-				// os.Exit skips defers; the temp known_hosts goes first.
-				if knownHosts != "" {
-					os.Remove(knownHosts)
-				}
-				os.Exit(ee.ExitCode())
-			}
-			return err
-		},
+		RunE: func(_ *cobra.Command, args []string) error { return runSSH(args) },
 	}
 	return c
+}
+
+func runSSH(args []string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// Run as the ~/.local/bin/tailscale link, `tailscale connect` would be refused.
+	// shortcut: a copy renamed to tailscale still breaks, when someone copies instead of linking.
+	if real, err := filepath.EvalSymlinks(self); err == nil {
+		self = real
+	}
+	pc := fmt.Sprintf("%s connect %%h %%p", self)
+	if cfgPath != "" {
+		pc = fmt.Sprintf("%s --config %s connect %%h %%p", self, cfgPath)
+	}
+	sshArgs := []string{"-o", "ProxyCommand=" + pc}
+	var knownHosts string
+	// Pin the host key control advertises for a Tailscale SSH host, as
+	// `tailscale ssh` does; other hosts keep the user's own known_hosts.
+	_, host, found := strings.Cut(args[0], "@")
+	if !found {
+		host = args[0]
+	}
+	if cfg, err := load(); err == nil {
+		if sts, err := cfg.FetchStatus(); err == nil {
+			if lines := tsmux.KnownHosts(sts, host); lines != nil {
+				f, err := os.CreateTemp("", "tsmux-known-hosts-*")
+				if err != nil {
+					return err
+				}
+				knownHosts = f.Name()
+				defer os.Remove(knownHosts)
+				if _, err := f.Write(lines); err != nil {
+					f.Close()
+					return err
+				}
+				f.Close()
+				sshArgs = append(sshArgs,
+					"-o", "UserKnownHostsFile="+knownHosts,
+					"-o", "StrictHostKeyChecking=yes",
+					"-o", "UpdateHostKeys=no")
+			}
+		}
+	}
+	sshArgs = append(sshArgs, args...)
+	cmd := exec.Command("ssh", sshArgs...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	err = cmd.Run()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		// os.Exit skips defers; the temp known_hosts goes first.
+		if knownHosts != "" {
+			os.Remove(knownHosts)
+		}
+		os.Exit(ee.ExitCode())
+	}
+	return err
 }
 
 // --- expiry -----------------------------------------------------------------
