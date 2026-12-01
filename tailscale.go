@@ -19,8 +19,8 @@ import (
 var tailscaleReadOnly = map[string][]string{
 	"status": nil, "ip": nil, "ping": nil, "netcheck": nil, "whois": nil,
 	"version": nil, "dns": nil, "nc": nil, "metrics": nil, "licenses": nil,
-	"exit-node": {"list", "suggest"},
-	"help":      nil, "-h": nil, "--help": nil, "-help": nil, "-V": nil, "--version": nil,
+	"ssh": nil, "exit-node": {"list", "suggest"},
+	"help": nil, "-h": nil, "--help": nil, "-help": nil, "-V": nil, "--version": nil,
 }
 
 func cmdTailscale() *cobra.Command {
@@ -62,6 +62,10 @@ func runTailscale(ctx context.Context, args []string) error {
 		} else {
 			break
 		}
+	}
+	// The real `tailscale ssh` needs a tailscaled; `tsmux ssh` does the same through the owning tailnet.
+	if len(args) > 0 && args[0] == "ssh" {
+		return runSSH(args[1:])
 	}
 	if len(args) > 0 {
 		subs, ok := tailscaleReadOnly[args[0]]
