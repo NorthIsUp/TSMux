@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ServiceManagement
 import TSMuxKit
 import TSMuxShell
 
@@ -404,6 +405,9 @@ public final class Controller: NSObject, NSMenuDelegate {
     // 6-9. fixed tail
     menu.addItem(action("Refresh", #selector(refresh), key: "r", symbol: "arrow.clockwise"))
     menu.addItem(action("Settings…", #selector(openSettings), key: ",", symbol: "gearshape"))
+    let login = action("Open at Login", #selector(toggleOpenAtLogin))
+    login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    menu.addItem(login)
     menu.addItem(advancedItem())
     menu.addItem(
       action(
@@ -877,6 +881,18 @@ public final class Controller: NSObject, NSMenuDelegate {
   @objc private func stop() { model.stop() }
   @objc private func togglePAC() { model.togglePAC() }
   @objc private func quit() { NSApp.terminate(nil) }
+  // Same login item as the Settings toggle; the menu rebuilds on open, so its checkmark stays current.
+  @objc private func toggleOpenAtLogin() {
+    do {
+      if SMAppService.mainApp.status == .enabled {
+        try SMAppService.mainApp.unregister()
+      } else {
+        try SMAppService.mainApp.register()
+      }
+    } catch {
+      Alert.show("Could not change the login item", error.localizedDescription)
+    }
+  }
 
   /// An accessory app has no windows to come forward with, so the update panel
   /// would open behind whatever is frontmost.
